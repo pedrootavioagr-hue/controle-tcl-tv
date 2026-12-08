@@ -1,0 +1,63 @@
+syntax = "proto2";
+
+package pairing;
+
+option java_package = "com.pedro.tclremote.proto";
+option java_outer_classname = "PairingProto";
+
+message PairingMessage {
+  optional string status = 1;
+  optional int32 protocol_version = 2;
+  optional PairingRequest pairing_request = 3;
+  optional PairingRequestAck pairing_request_ack = 4;
+  optional PairingOption pairing_option = 5;
+  optional PairingOptionAck pairing_option_ack = 6;
+  optional PairingConfiguration pairing_configuration = 7;
+  optional PairingConfigurationAck pairing_configuration_ack = 8;
+  optional PairingSecret pairing_secret = 9;
+  optional PairingSecretAck pairing_secret_ack = 10;
+}
+
+message PairingRequest {
+  optional string service_name = 1;
+  optional string client_name = 2;
+}
+
+message PairingRequestAck {
+}
+
+message PairingEncoding {
+  enum EncodingType {
+    ENCODING_TYPE_UNKNOWN = 0;
+    ENCODING_TYPE_HEXADECIMAL = 1;
+    ENCODING_TYPE_QRCODE = 2;
+    ENCODING_TYPE_ALPHANUMERIC = 3;
+  }
+  optional EncodingType type = 1;
+  optional int32 symbol_length = 2;
+}
+
+message PairingOption {
+  optional PairingEncoding input_encoding = 1;
+  optional bool preferred_role = 2;
+}
+
+message PairingOptionAck {
+  optional PairingEncoding input_encoding = 1;
+}
+
+message PairingConfiguration {
+  optional PairingEncoding encoding = 1;
+  optional int32 client_role = 2;
+}
+
+message PairingConfigurationAck {
+}
+
+message PairingSecret {
+  optional bytes secret = 1;
+}
+
+message PairingSecretAck {
+  optional bytes secret = 1;
+}

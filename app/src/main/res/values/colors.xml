@@ -1,0 +1,7 @@
+<resources>
+    <color name="bg_dark">#0D1117</color>
+    <color name="surface">#161B22</color>
+    <color name="accent">#00C2FF</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#9AA5B1</color>
+</resources>

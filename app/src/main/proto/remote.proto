@@ -1,0 +1,48 @@
+syntax = "proto2";
+
+package remote;
+
+option java_package = "com.pedro.tclremote.proto";
+option java_outer_classname = "RemoteProto";
+
+message RemoteDeviceInfo {
+  optional string model = 1;
+  optional string vendor = 2;
+  optional int32 unknown1 = 3;
+  optional string unknown2 = 4;
+  optional string package_name = 5;
+  optional string app_version = 6;
+}
+
+message RemoteConfigure {
+  optional int32 code1 = 1;
+  optional RemoteDeviceInfo device_info = 2;
+}
+
+message RemoteSetActive {
+  optional int32 active = 1;
+}
+
+message RemotePingRequest {
+  optional int32 val1 = 1;
+}
+
+message RemotePingResponse {
+  optional int32 val1 = 1;
+}
+
+message RemoteKeyInject {
+  optional int32 key_code = 1;
+  // 0 unknown, 1 start_long, 2 end_long, 3 short
+  optional int32 direction = 2;
+}
+
+// Field numbers below match the real Android TV Remote v2 wire protocol
+// (RemoteMessage in Google's implementation) so the TV recognizes them.
+message RemoteMessage {
+  optional RemoteConfigure remote_configure = 1;
+  optional RemoteSetActive remote_set_active = 2;
+  optional RemotePingRequest remote_ping_request = 8;
+  optional RemotePingResponse remote_ping_response = 9;
+  optional RemoteKeyInject remote_key_inject = 10;
+}
