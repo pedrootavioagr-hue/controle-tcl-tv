@@ -106,7 +106,7 @@ public class TvDiscovery {
             }
 
             @Override
-            public void onResolved(NsdServiceInfo serviceInfo) {
+            public void onServiceResolved(NsdServiceInfo serviceInfo) {
                 synchronized (TvDiscovery.this) {
                     pendingResolves--;
                     String host = serviceInfo.getHost() != null
