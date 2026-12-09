@@ -55,6 +55,15 @@
         android:padding="12dp" />
 
     <Button
+        android:id="@+id/btnDiscover"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Procurar TV na rede"
+        android:textColor="@color/text_primary"
+        android:backgroundTint="@color/surface" />
+
+    <Button
         android:id="@+id/btnPair"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

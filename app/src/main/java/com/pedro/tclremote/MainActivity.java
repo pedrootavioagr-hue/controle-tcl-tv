@@ -1,8 +1,11 @@
 package com.pedro.tclremote;
 
+import android.Manifest;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
@@ -14,7 +17,9 @@ import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
 
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
@@ -47,6 +52,7 @@ public class MainActivity extends AppCompatActivity {
         edtMac.setText(prefs.getString(KEY_MAC, ""));
 
         findViewById(R.id.btnPair).setOnClickListener(v -> startPairing());
+        findViewById(R.id.btnDiscover).setOnClickListener(v -> requestPermissionsThenDiscover());
 
         findViewById(R.id.btnPower).setOnClickListener(v -> onPowerPressed());
         findViewById(R.id.btnHome).setOnClickListener(v -> sendKey(RemoteClient.KEYCODE_HOME));
@@ -64,6 +70,69 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btnChDown).setOnClickListener(v -> sendKey(RemoteClient.KEYCODE_CHANNEL_DOWN));
 
         setStatus("Não conectado");
+
+        // Tenta localizar a TV sozinho assim que o app abre, sem precisar digitar o IP.
+        if (getIp().isEmpty()) {
+            requestPermissionsThenDiscover();
+        }
+    }
+
+    private static final int REQ_DISCOVERY_PERMS = 501;
+
+    private void requestPermissionsThenDiscover() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.NEARBY_WIFI_DEVICES}, REQ_DISCOVERY_PERMS);
+                return;
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_DISCOVERY_PERMS);
+                return;
+            }
+        }
+        runDiscovery();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_DISCOVERY_PERMS) {
+            runDiscovery();
+        }
+    }
+
+    private void runDiscovery() {
+        setStatus("Procurando TV na rede...");
+        TvDiscovery discovery = new TvDiscovery(this);
+        discovery.search(found -> {
+            if (found.isEmpty()) {
+                setStatus("Nenhuma TV encontrada automaticamente. Digite o IP manualmente.");
+                return;
+            }
+            if (found.size() == 1) {
+                applyFoundTv(found.get(0));
+                return;
+            }
+            String[] labels = new String[found.size()];
+            for (int i = 0; i < found.size(); i++) {
+                labels[i] = found.get(i).name + " (" + found.get(i).host + ")";
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Escolha a TV")
+                    .setItems(labels, (dialog, which) -> applyFoundTv(found.get(which)))
+                    .show();
+        });
+    }
+
+    private void applyFoundTv(TvDiscovery.FoundTv tv) {
+        edtIp.setText(tv.host);
+        saveFields();
+        setStatus("TV encontrada: " + tv.name + " (" + tv.host + ")");
     }
 
     private SharedPreferences getPrefs() {
