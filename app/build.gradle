@@ -33,6 +33,14 @@ android {
     buildFeatures {
         viewBinding false
     }
+
+    packagingOptions {
+        resources {
+            excludes += ["META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                         "META-INF/*.RSA", "META-INF/*.SF", "META-INF/*.DSA",
+                         "META-INF/LICENSE*", "META-INF/NOTICE*"]
+        }
+    }
 }
 
 protobuf {
