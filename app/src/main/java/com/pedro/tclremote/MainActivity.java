@@ -36,6 +36,8 @@ public class MainActivity extends AppCompatActivity {
     private TextView txtStatus;
 
     private RemoteClient remoteClient;
+    private TvStore tvStore;
+    private String lastDiscoveredName = "";
     private final ScheduledExecutorService bg = Executors.newSingleThreadScheduledExecutor();
 
     @Override
@@ -46,6 +48,7 @@ public class MainActivity extends AppCompatActivity {
         edtIp = findViewById(R.id.edtIp);
         edtMac = findViewById(R.id.edtMac);
         txtStatus = findViewById(R.id.txtStatus);
+        tvStore = new TvStore(this);
 
         SharedPreferences prefs = getPrefs();
         edtIp.setText(prefs.getString(KEY_IP, ""));
@@ -53,6 +56,7 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnPair).setOnClickListener(v -> startPairing());
         findViewById(R.id.btnDiscover).setOnClickListener(v -> requestPermissionsThenDiscover());
+        findViewById(R.id.btnMyTvs).setOnClickListener(v -> showMyTvs());
 
         findViewById(R.id.btnPower).setOnClickListener(v -> onPowerPressed());
         findViewById(R.id.btnHome).setOnClickListener(v -> sendKey(RemoteClient.KEYCODE_HOME));
@@ -71,8 +75,13 @@ public class MainActivity extends AppCompatActivity {
 
         setStatus("Não conectado");
 
-        // Tenta localizar a TV sozinho assim que o app abre, sem precisar digitar o IP.
-        if (getIp().isEmpty()) {
+        // Se já existe alguma TV pareada antes, usa a última usada direto
+        // (sem pedir pareamento de novo - o certificado já é confiável para ela).
+        TvStore.SavedTv lastTv = tvStore.findByIp(tvStore.getLastUsedIp());
+        if (lastTv != null) {
+            applySavedTv(lastTv, false);
+        } else if (getIp().isEmpty()) {
+            // Primeira vez usando o app: tenta localizar a TV sozinho.
             requestPermissionsThenDiscover();
         }
     }
@@ -130,9 +139,64 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyFoundTv(TvDiscovery.FoundTv tv) {
+        lastDiscoveredName = tv.name;
         edtIp.setText(tv.host);
         saveFields();
-        setStatus("TV encontrada: " + tv.name + " (" + tv.host + ")");
+
+        TvStore.SavedTv saved = tvStore.findByIp(tv.host);
+        if (saved != null) {
+            // Já pareada antes: conecta direto, sem pedir código de novo.
+            applySavedTv(saved, true);
+        } else {
+            setStatus("TV encontrada: " + tv.name + " (" + tv.host + "). Toque em \"Parear com a TV\" para parear.");
+        }
+    }
+
+    // ---------- Minhas TVs ----------
+
+    private void showMyTvs() {
+        List<TvStore.SavedTv> tvs = tvStore.list();
+        if (tvs.isEmpty()) {
+            Toast.makeText(this, "Nenhuma TV pareada ainda. Procure e pareie uma primeiro.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String[] labels = new String[tvs.size()];
+        for (int i = 0; i < tvs.size(); i++) {
+            labels[i] = tvs.get(i).name + " (" + tvs.get(i).ip + ")";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Minhas TVs")
+                .setItems(labels, (dialog, which) -> applySavedTv(tvs.get(which), true))
+                .setNeutralButton("Remover uma TV", (dialog, which) -> showRemoveTvDialog(tvs))
+                .show();
+    }
+
+    private void showRemoveTvDialog(List<TvStore.SavedTv> tvs) {
+        String[] labels = new String[tvs.size()];
+        for (int i = 0; i < tvs.size(); i++) {
+            labels[i] = tvs.get(i).name + " (" + tvs.get(i).ip + ")";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Remover qual TV?")
+                .setItems(labels, (dialog, which) -> {
+                    tvStore.remove(tvs.get(which).ip);
+                    Toast.makeText(this, "Removida", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    /** Switches the active TV to one already paired, connecting straight away (no pairing needed). */
+    private void applySavedTv(TvStore.SavedTv tv, boolean switching) {
+        if (remoteClient != null) {
+            remoteClient.disconnect();
+            remoteClient = null;
+        }
+        edtIp.setText(tv.ip);
+        edtMac.setText(tv.mac);
+        saveFields();
+        tvStore.setLastUsedIp(tv.ip);
+        setStatus(switching ? ("Mudando para " + tv.name + "...") : ("TV: " + tv.name));
+        ensureConnected();
     }
 
     private SharedPreferences getPrefs() {
@@ -171,6 +235,7 @@ public class MainActivity extends AppCompatActivity {
                 boolean ok = PairingClient.pair(getApplicationContext(), ip, this::askUserForCode);
                 if (ok) {
                     setStatus("Pareado! Conectando...");
+                    askNameAndSave(ip);
                     ensureConnected();
                 } else {
                     setStatus("Pareamento cancelado ou código incorreto");
@@ -179,6 +244,31 @@ public class MainActivity extends AppCompatActivity {
                 setStatus("Erro no pareamento: " + e.getMessage());
             }
         }, "pairing-thread").start();
+    }
+
+    /** Asks the user to name this TV (so it shows up nicely under "Minhas TVs"), then saves it. */
+    private void askNameAndSave(String ip) {
+        LinkedBlockingQueue<String> result = new LinkedBlockingQueue<>(1);
+        String suggestedName = !lastDiscoveredName.isEmpty() ? lastDiscoveredName : ("TV " + ip);
+        runOnUiThread(() -> {
+            EditText input = new EditText(this);
+            input.setText(suggestedName);
+            input.setHint("Ex: TV da Sala");
+
+            new AlertDialog.Builder(this)
+                    .setTitle("Dar um nome para essa TV")
+                    .setView(input)
+                    .setCancelable(false)
+                    .setPositiveButton("Salvar", (dialog, which) ->
+                            result.offer(input.getText().toString().trim()))
+                    .show();
+        });
+        try {
+            String name = result.take();
+            if (name.isEmpty()) name = suggestedName;
+            tvStore.save(name, ip, getMac());
+        } catch (InterruptedException ignored) {
+        }
     }
 
     /** Blocks the pairing thread while an AlertDialog asks the user for the code shown on the TV. */
