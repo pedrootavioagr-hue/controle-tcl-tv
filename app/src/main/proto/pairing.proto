@@ -14,7 +14,7 @@ message OuterMessage {
     STATUS_BAD_CONFIGURATION = 401;
     STATUS_BAD_SECRET = 402;
   }
-  optional int32 protocol_version = 1 [default = 1];
+  optional int32 protocol_version = 1 [default = 2];
   optional Status status = 2;
   optional PairingRequest pairing_request = 10;
   optional PairingRequestAck pairing_request_ack = 11;

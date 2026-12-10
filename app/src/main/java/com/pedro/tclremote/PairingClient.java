@@ -130,7 +130,7 @@ public class PairingClient {
 
     private static OuterMessage.Builder base() {
         return OuterMessage.newBuilder()
-                .setProtocolVersion(1)
+                .setProtocolVersion(2)
                 .setStatus(OuterMessage.Status.STATUS_OK);
     }
 
