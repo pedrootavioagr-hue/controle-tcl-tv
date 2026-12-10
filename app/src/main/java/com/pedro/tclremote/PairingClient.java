@@ -4,12 +4,11 @@ import android.content.Context;
 import android.util.Log;
 
 import com.google.protobuf.ByteString;
-import com.pedro.tclremote.proto.PairingProto.PairingConfiguration;
-import com.pedro.tclremote.proto.PairingProto.PairingEncoding;
-import com.pedro.tclremote.proto.PairingProto.PairingMessage;
-import com.pedro.tclremote.proto.PairingProto.PairingOption;
+import com.pedro.tclremote.proto.PairingProto.Configuration;
+import com.pedro.tclremote.proto.PairingProto.Options;
+import com.pedro.tclremote.proto.PairingProto.OuterMessage;
 import com.pedro.tclremote.proto.PairingProto.PairingRequest;
-import com.pedro.tclremote.proto.PairingProto.PairingSecret;
+import com.pedro.tclremote.proto.PairingProto.Secret;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -25,15 +24,20 @@ import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Implements the pairing handshake of the Android TV Remote protocol v2
- * on TCP port 6467. This only needs to run once per TV: after it succeeds
- * the same client certificate (see CertStore) is accepted by the TV for
- * future remote-control connections on port 6466.
+ * ("polo" protocol) on TCP port 6467. Field numbers and message shapes here
+ * match Google's real polo.proto exactly (verified against the
+ * google-tv-pairing-protocol / androidtvremote2 reference implementation),
+ * which is required for the TV to understand them.
+ *
+ * This only needs to run once per TV: after it succeeds the same client
+ * certificate (see CertStore) is accepted by the TV for future
+ * remote-control connections on port 6466.
  */
 public class PairingClient {
 
     private static final String TAG = "PairingClient";
     public static final int PAIRING_PORT = 6467;
-    private static final String SERVICE_NAME = "pedrotclremote";
+    private static final String SERVICE_NAME = "atvremote";
     private static final String CLIENT_NAME = "Controle TCL";
 
     public interface CodeCallback {
@@ -59,61 +63,80 @@ public class PairingClient {
             OutputStream out = socket.getOutputStream();
 
             // 1. Pairing request
-            send(out, PairingMessage.newBuilder()
-                    .setStatus("STATUS_OK")
-                    .setProtocolVersion(2)
+            send(out, base()
                     .setPairingRequest(PairingRequest.newBuilder()
                             .setServiceName(SERVICE_NAME)
                             .setClientName(CLIENT_NAME))
                     .build());
-            PairingMessage resp1 = readMessage(in);
-            Log.i(TAG, "pairing_request_ack received: " + resp1.hasPairingRequestAck());
+            OuterMessage resp1 = readMessage(in);
+            checkOk(resp1);
+            if (!resp1.hasPairingRequestAck()) {
+                throw new Exception("TV não confirmou o pedido de pareamento (resposta inesperada)");
+            }
 
-            // 2. Offer hexadecimal 6-digit encoding
-            PairingEncoding encoding = PairingEncoding.newBuilder()
-                    .setType(PairingEncoding.EncodingType.ENCODING_TYPE_HEXADECIMAL)
+            // 2. Offer hexadecimal 6-digit encoding, acting as input device
+            Options.Encoding hexEncoding = Options.Encoding.newBuilder()
+                    .setType(Options.Encoding.EncodingType.ENCODING_TYPE_HEXADECIMAL)
                     .setSymbolLength(6)
                     .build();
 
-            send(out, PairingMessage.newBuilder()
-                    .setStatus("STATUS_OK")
-                    .setProtocolVersion(2)
-                    .setPairingOption(PairingOption.newBuilder()
-                            .setInputEncoding(encoding)
-                            .setPreferredRole(false))
+            send(out, base()
+                    .setOptions(Options.newBuilder()
+                            .addInputEncodings(hexEncoding)
+                            .setPreferredRole(Options.RoleType.ROLE_TYPE_INPUT))
                     .build());
-            readMessage(in);
+            OuterMessage resp2 = readMessage(in);
+            checkOk(resp2);
 
             // 3. Confirm configuration -> TV now shows the code
-            send(out, PairingMessage.newBuilder()
-                    .setStatus("STATUS_OK")
-                    .setProtocolVersion(2)
-                    .setPairingConfiguration(PairingConfiguration.newBuilder()
-                            .setEncoding(encoding)
-                            .setClientRole(1))
+            send(out, base()
+                    .setConfiguration(Configuration.newBuilder()
+                            .setEncoding(hexEncoding)
+                            .setClientRole(Options.RoleType.ROLE_TYPE_INPUT))
                     .build());
-            readMessage(in);
-
-            // 4. Ask caller for the code shown on the TV
-            String code = codeCallback.waitForCode();
-            if (code == null || code.trim().length() < 4) {
-                return false;
+            OuterMessage resp3 = readMessage(in);
+            checkOk(resp3);
+            if (!resp3.hasConfigurationAck()) {
+                throw new Exception("TV não confirmou a configuração (resposta inesperada)");
             }
+
+            // 4. Ask caller for the 6-char hex code shown on the TV
+            String code = codeCallback.waitForCode();
+            if (code == null) return false;
             code = code.trim().toUpperCase();
+            if (code.length() != 6 || !code.matches("[0-9A-F]{6}")) {
+                throw new Exception("Código deve ter exatamente 6 caracteres hexadecimais");
+            }
 
-            byte[] secret = computeSecret(localKey, peerKey, code);
+            byte[] hash = computeSecret(localKey, peerKey, code);
 
-            send(out, PairingMessage.newBuilder()
-                    .setStatus("STATUS_OK")
-                    .setProtocolVersion(2)
-                    .setPairingSecret(PairingSecret.newBuilder()
-                            .setSecret(ByteString.copyFrom(secret)))
+            // first byte of the hash must match the first 2 hex chars of the code (checksum)
+            int expectedFirstByte = Integer.parseInt(code.substring(0, 2), 16);
+            if ((hash[0] & 0xFF) != expectedFirstByte) {
+                throw new Exception("Código incorreto");
+            }
+
+            send(out, base()
+                    .setSecret(Secret.newBuilder().setSecret(ByteString.copyFrom(hash)))
                     .build());
 
-            PairingMessage finalResp = readMessage(in);
-            boolean ok = "STATUS_OK".equals(finalResp.getStatus()) || finalResp.hasPairingSecretAck();
-            Log.i(TAG, "Pairing result status=" + finalResp.getStatus());
+            OuterMessage finalResp = readMessage(in);
+            checkOk(finalResp);
+            boolean ok = finalResp.hasSecretAck();
+            Log.i(TAG, "Pairing result ok=" + ok);
             return ok;
+        }
+    }
+
+    private static OuterMessage.Builder base() {
+        return OuterMessage.newBuilder()
+                .setProtocolVersion(1)
+                .setStatus(OuterMessage.Status.STATUS_OK);
+    }
+
+    private static void checkOk(OuterMessage msg) throws Exception {
+        if (msg.getStatus() != OuterMessage.Status.STATUS_OK) {
+            throw new Exception("TV retornou erro: " + msg.getStatus());
         }
     }
 
@@ -124,10 +147,9 @@ public class PairingClient {
         sha256.update(toUnsignedBytes(peerKey.getModulus()));
         sha256.update(toUnsignedBytes(peerKey.getPublicExponent()));
 
-        // last 4 hex chars of the code, packed as 2 bytes
-        String last4 = code.length() >= 4 ? code.substring(code.length() - 4) : code;
-        byte[] codeBytes = hexToBytes(last4);
-        sha256.update(codeBytes);
+        // chars[2:6] of the 6-char code (2 bytes), per the real protocol.
+        String middle4 = code.substring(2, 6);
+        sha256.update(hexToBytes(middle4));
 
         return sha256.digest();
     }
@@ -144,29 +166,23 @@ public class PairingClient {
 
     private static byte[] hexToBytes(String hex) {
         int len = hex.length();
-        byte[] out = new byte[(len + 1) / 2];
-        int outIdx = 0;
-        int i = 0;
-        if (len % 2 != 0) {
-            out[outIdx++] = (byte) Character.digit(hex.charAt(0), 16);
-            i = 1;
-        }
-        for (; i < len; i += 2) {
+        byte[] out = new byte[len / 2];
+        for (int i = 0; i < len; i += 2) {
             int hi = Character.digit(hex.charAt(i), 16);
             int lo = Character.digit(hex.charAt(i + 1), 16);
-            out[outIdx++] = (byte) ((hi << 4) | lo);
+            out[i / 2] = (byte) ((hi << 4) | lo);
         }
         return out;
     }
 
-    private static void send(OutputStream out, PairingMessage message) throws Exception {
+    private static void send(OutputStream out, OuterMessage message) throws Exception {
         byte[] body = message.toByteArray();
         writeVarint(out, body.length);
         out.write(body);
         out.flush();
     }
 
-    private static PairingMessage readMessage(InputStream in) throws Exception {
+    private static OuterMessage readMessage(InputStream in) throws Exception {
         int length = readVarint(in);
         byte[] buf = new byte[length];
         int read = 0;
@@ -175,7 +191,7 @@ public class PairingClient {
             if (n < 0) throw new java.io.EOFException("TV closed the connection during pairing");
             read += n;
         }
-        return PairingMessage.parseFrom(buf);
+        return OuterMessage.parseFrom(buf);
     }
 
     private static void writeVarint(OutputStream out, int value) throws Exception {

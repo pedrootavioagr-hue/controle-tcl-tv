@@ -1,21 +1,28 @@
 syntax = "proto2";
 
-package pairing;
+package polo;
 
 option java_package = "com.pedro.tclremote.proto";
 option java_outer_classname = "PairingProto";
 
-message PairingMessage {
-  optional string status = 1;
-  optional int32 protocol_version = 2;
-  optional PairingRequest pairing_request = 3;
-  optional PairingRequestAck pairing_request_ack = 4;
-  optional PairingOption pairing_option = 5;
-  optional PairingOptionAck pairing_option_ack = 6;
-  optional PairingConfiguration pairing_configuration = 7;
-  optional PairingConfigurationAck pairing_configuration_ack = 8;
-  optional PairingSecret pairing_secret = 9;
-  optional PairingSecretAck pairing_secret_ack = 10;
+// Field numbers and names below match Google's real "polo.proto"
+// (google-tv-pairing-protocol) exactly, so the TV's parser accepts them.
+message OuterMessage {
+  enum Status {
+    STATUS_OK = 200;
+    STATUS_ERROR = 400;
+    STATUS_BAD_CONFIGURATION = 401;
+    STATUS_BAD_SECRET = 402;
+  }
+  optional int32 protocol_version = 1 [default = 1];
+  optional Status status = 2;
+  optional PairingRequest pairing_request = 10;
+  optional PairingRequestAck pairing_request_ack = 11;
+  optional Options options = 20;
+  optional Configuration configuration = 30;
+  optional ConfigurationAck configuration_ack = 31;
+  optional Secret secret = 40;
+  optional SecretAck secret_ack = 41;
 }
 
 message PairingRequest {
@@ -24,40 +31,45 @@ message PairingRequest {
 }
 
 message PairingRequestAck {
+  optional string server_name = 1;
 }
 
-message PairingEncoding {
-  enum EncodingType {
-    ENCODING_TYPE_UNKNOWN = 0;
-    ENCODING_TYPE_HEXADECIMAL = 1;
-    ENCODING_TYPE_QRCODE = 2;
-    ENCODING_TYPE_ALPHANUMERIC = 3;
+message Options {
+  enum RoleType {
+    ROLE_TYPE_UNKNOWN = 0;
+    ROLE_TYPE_INPUT = 1;
+    ROLE_TYPE_OUTPUT = 2;
   }
-  optional EncodingType type = 1;
-  optional int32 symbol_length = 2;
+
+  message Encoding {
+    enum EncodingType {
+      ENCODING_TYPE_UNKNOWN = 0;
+      ENCODING_TYPE_ALPHANUMERIC = 1;
+      ENCODING_TYPE_NUMERIC = 2;
+      ENCODING_TYPE_HEXADECIMAL = 3;
+      ENCODING_TYPE_QRCODE = 4;
+    }
+    optional EncodingType type = 1;
+    optional int32 symbol_length = 2;
+  }
+
+  repeated Encoding input_encodings = 1;
+  repeated Encoding output_encodings = 2;
+  optional RoleType preferred_role = 3;
 }
 
-message PairingOption {
-  optional PairingEncoding input_encoding = 1;
-  optional bool preferred_role = 2;
+message Configuration {
+  optional Options.Encoding encoding = 1;
+  optional Options.RoleType client_role = 2;
 }
 
-message PairingOptionAck {
-  optional PairingEncoding input_encoding = 1;
+message ConfigurationAck {
 }
 
-message PairingConfiguration {
-  optional PairingEncoding encoding = 1;
-  optional int32 client_role = 2;
-}
-
-message PairingConfigurationAck {
-}
-
-message PairingSecret {
+message Secret {
   optional bytes secret = 1;
 }
 
-message PairingSecretAck {
+message SecretAck {
   optional bytes secret = 1;
 }
